@@ -1,0 +1,115 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hisab – Cost and Income</title><meta name="theme-color" content="#9E1B32">
+<link rel="manifest" href="manifest.json"><link rel="icon" href="icon-192.png">
+<link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;700&display=swap" rel="stylesheet">
+<script src="https://accounts.google.com/gsi/client" async></script>
+<style>
+:root{--red:#9E1B32;--ink:#1B2340;--bg:#F3F4F7;--card:#fff;--in:#0B7A53;--gold:#E2A93B}
+*{box-sizing:border-box}body{margin:0;font-family:'Hind Siliguri',sans-serif;background:var(--bg);color:var(--ink);padding-bottom:90px}
+header{background:var(--red);color:#fff;padding:18px 16px 44px;border-bottom:5px double var(--gold)}
+.row{display:flex;gap:8px;justify-content:space-between;align-items:center}
+main{max-width:560px;margin:-28px auto 0;padding:0 14px}
+.card{background:var(--card);border-radius:14px;padding:14px;margin-bottom:12px;box-shadow:0 3px 12px #1b234018}
+h1{font-size:22px;margin:0}h2{font-size:16px;margin:0 0 8px}b.big{font-size:30px}small{opacity:.7}
+.in{color:var(--in)}.out{color:var(--red)}
+button,select,input{font:inherit;border-radius:10px;border:1px solid #cfd3de;padding:10px;background:#fff;color:var(--ink)}
+button{cursor:pointer;font-weight:500}.primary{background:var(--red);color:#fff;border:0}
+header button,header select{border:0;padding:6px 12px}
+.item{display:flex;justify-content:space-between;gap:10px;padding:10px 0;border-bottom:1px solid #e8e9ef;cursor:pointer}
+.bar{height:6px;background:var(--gold);border-radius:4px;margin:2px 0 8px}
+#fab{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);display:flex;gap:10px}
+#fab button{border:0;color:#fff;padding:13px 24px;box-shadow:0 4px 14px #0004;white-space:nowrap}
+dialog{border:0;border-radius:16px;width:min(94vw,440px);padding:18px}dialog::backdrop{background:#1b234099}
+label{display:block;margin-bottom:10px}label input,label select{width:100%}
+</style></head><body>
+<header><div class="row" style="max-width:532px;margin:auto"><h1>Hisab</h1><select id="year" aria-label="Income year"></select><button id="login">Sign in</button></div>
+<div id="status" style="max-width:532px;margin:6px auto 0">Saved on this phone only. Sign in to back up.</div></header>
+<main>
+<section class="card"><small>Balance this income year</small><br><b class="big" id="bal"></b>
+<div class="row"><span class="in" id="tin"></span><span class="out" id="tout"></span></div></section>
+<section class="card"><h2>Cost by NBR category</h2><div id="cats"></div></section>
+<section class="card"><h2>Income by head</h2><div id="incs"></div></section>
+<section class="card"><div class="row"><h2>Entries</h2><button id="csv">Download for e-Return</button></div><div id="list"></div></section>
+</main>
+<div id="fab"><button style="background:var(--in)" data-add="in">+ Income</button><button style="background:var(--red)" data-add="out">+ Cost</button></div>
+<dialog id="dlg"><form id="form"><h2 id="title"></h2>
+<label>Amount (৳)<input name="amt" type="number" min="0.01" step="0.01" inputmode="decimal" required></label>
+<label>Category<select name="cat"></select></label>
+<label>Date<input name="date" type="date" required></label>
+<label>Note<input name="note"></label>
+<label>Bill or voucher (photo or PDF)<input name="bill" type="file" accept="image/*,application/pdf"></label>
+<p id="billLink"></p>
+<div class="row"><button type="button" id="del">Delete</button><span><button type="button" id="cancel">Cancel</button> <button class="primary" id="save">Save</button></span></div></form></dialog>
+<script>
+const CLIENT_ID = "PASTE_YOUR_GOOGLE_CLIENT_ID_HERE";
+const CATS={out:["Food, clothing and personal/family","Housing","Personal transport","Utility (electricity, gas, water, phone, internet)","Children's education","Local and foreign travel, holidays","Festival and special expenses","Tax paid (TDS, advance tax, surcharge)","Interest on loans"],
+in:["Employment (salary)","Rent","Agriculture","Business","Capital gains","Financial assets (interest, dividend)","Other sources","Tax-exempt income"]};
+const $=id=>document.getElementById(id), f=$('form').elements, API='https://www.googleapis.com/';
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const tk=n=>'৳'+n.toLocaleString('en-IN',{maximumFractionDigits:2});
+let data=[];try{data=JSON.parse(localStorage.hisab||'[]')}catch(e){}
+let token,client,folder,fileId,editing,type,queue=Promise.resolve(),synced=false;
+const keep=()=>{try{localStorage.hisab=JSON.stringify(data)}catch(e){}};
+const fy=d=>{let y=+d.slice(0,4);if(+d.slice(5,7)<7)y--;return y+'-'+String(y+1).slice(2)};
+const today=()=>new Date(Date.now()-new Date().getTimezoneOffset()*6e4).toISOString().slice(0,10);
+const rows=()=>data.filter(x=>!x.del&&fy(x.date)==$('year').value).sort((a,b)=>b.date.localeCompare(a.date));
+function render(){
+ const sel=$('year').value||fy(today());
+ $('year').innerHTML=[...new Set([fy(today()),...data.filter(x=>!x.del).map(x=>fy(x.date))])].sort().reverse().map(y=>`<option>${y}</option>`).join('');
+ $('year').value=sel;if(!$('year').value)$('year').selectedIndex=0;
+ const r=rows(),sum=a=>a.reduce((s,x)=>s+x.amt,0),i=sum(r.filter(x=>x.type=='in')),o=sum(r.filter(x=>x.type=='out'));
+ $('bal').textContent=tk(i-o);$('tin').textContent='Income '+tk(i);$('tout').textContent='Cost '+tk(o);
+ for(const [t,el,total] of [['out','cats',o],['in','incs',i]])
+  $(el).innerHTML=CATS[t].map(c=>{const v=sum(r.filter(x=>x.type==t&&x.cat==c));return `<div class="row"><span>${c}</span><span>${tk(v)}</span></div><div class="bar" style="width:${total?v/total*100:0}%"></div>`}).join('');
+ $('list').innerHTML=r.map(x=>`<div class="item" data-id="${x.id}"><span>${esc(x.cat)}<br><small>${x.date} ${esc(x.note)} ${x.bill?'📎':''}</small></span><b class="${x.type}">${tk(x.amt)}</b></div>`).join('')||'<p>No entries yet. Tap + Cost or + Income to add one.</p>';
+}
+function open_(t,x){type=t;editing=x;$('form').reset();
+ $('title').textContent=(x?'Edit ':'Add ')+(t=='in'?'income':'cost');
+ f.cat.innerHTML=CATS[t].map(c=>`<option>${esc(c)}</option>`).join('');
+ f.date.value=x?x.date:today();if(x){f.amt.value=x.amt;f.cat.value=x.cat;f.note.value=x.note}
+ $('billLink').innerHTML=x&&x.bill?`<a href="${esc(x.bill)}" target="_blank">View saved bill</a>`:'';
+ $('del').hidden=!x;$('dlg').showModal()}
+async function g(path,opt={}){const r=await fetch(API+path,{...opt,headers:{Authorization:'Bearer '+token,...opt.headers}});
+ if(r.status==401){token=null;$('login').textContent='Sign in'}if(!r.ok)throw new Error(r.status);return r}
+const find=async q=>(await(await g('drive/v3/files?q='+encodeURIComponent(q+' and trashed=false'))).json()).files[0];
+async function make(meta,blob){const b='hisab'+Date.now();
+ const body=new Blob([`--${b}\r\nContent-Type: application/json\r\n\r\n${JSON.stringify(meta)}\r\n--${b}\r\nContent-Type: ${blob.type||'application/octet-stream'}\r\n\r\n`,blob,`\r\n--${b}--`]);
+ return(await g('upload/drive/v3/files?uploadType=multipart&fields=id,webViewLink',{method:'POST',headers:{'Content-Type':'multipart/related; boundary='+b},body})).json()}
+async function doSync(){
+ if(!token)return;$('status').textContent='Syncing…';
+ const dir="application/vnd.google-apps.folder";
+ folder=folder||(await find(`name='Hisab Tracker' and mimeType='${dir}'`))?.id||(await(await g('drive/v3/files',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'Hisab Tracker',mimeType:dir})})).json()).id;
+ fileId=fileId||(await find(`name='hisab-data.json' and '${folder}' in parents`))?.id;
+ if(fileId){const remote=await(await g(`drive/v3/files/${fileId}?alt=media`)).json();
+  const m=new Map(data.map(x=>[x.id,x]));for(const x of remote)if(!m.has(x.id)||x.u>m.get(x.id).u)m.set(x.id,x);data=[...m.values()];keep()}
+ const blob=new Blob([JSON.stringify(data)],{type:'application/json'});
+ if(fileId)await g(`upload/drive/v3/files/${fileId}?uploadType=media`,{method:'PATCH',body:blob});
+ else fileId=(await make({name:'hisab-data.json',parents:[folder]},blob)).id;
+ synced=true;$('status').textContent='Saved to your Google Drive';render()}
+const sync=()=>queue=queue.then(doSync).catch(()=>{synced=false;$('status').textContent='Not backed up yet. Check internet and sign in again.'});
+$('login').onclick=()=>{
+ if(token){if(!synced)return alert('Some entries are not backed up yet. Sync first.');
+  token=folder=fileId=null;data=[];keep();render();$('login').textContent='Sign in';$('status').textContent='Signed out';return}
+ if(CLIENT_ID.startsWith('PASTE'))return alert('Google sign-in is not set up yet. Follow SETUP.md.');
+ if(!window.google)return alert('Connect to the internet, then reopen the app.');
+ client=client||google.accounts.oauth2.initTokenClient({client_id:CLIENT_ID,scope:'https://www.googleapis.com/auth/drive.file',
+  callback:r=>{if(r.access_token){token=r.access_token;$('login').textContent='Sign out';sync()}}});
+ client.requestAccessToken()};
+$('form').onsubmit=async e=>{e.preventDefault();const file=f.bill.files[0];let bill=editing?.bill||'';
+ if(file&&!token)return alert('Sign in first to upload a bill.');
+ $('save').disabled=true;
+ try{if(file){await sync();bill=(await make({name:`${f.date.value}_${f.amt.value}_${file.name}`,parents:[folder]},file)).webViewLink}
+  const x={id:editing?.id||crypto.randomUUID(),type,amt:+f.amt.value,cat:f.cat.value,date:f.date.value,note:f.note.value,bill,u:Date.now()};
+  data=data.filter(y=>y.id!=x.id).concat(x);keep();synced=false;$('dlg').close();render();sync()}
+ catch(err){alert('Bill did not upload. Check internet, sign in again, then save.')}
+ $('save').disabled=false};
+$('del').onclick=()=>{if(!confirm('Delete this entry?'))return;Object.assign(editing,{del:1,u:Date.now()});keep();synced=false;$('dlg').close();render();sync()};
+$('cancel').onclick=()=>$('dlg').close();
+$('year').onchange=render;
+$('list').onclick=e=>{const el=e.target.closest('[data-id]');if(el){const x=data.find(y=>y.id==el.dataset.id);open_(x.type,x)}};
+document.querySelectorAll('[data-add]').forEach(b=>b.onclick=()=>open_(b.dataset.add));
+$('csv').onclick=()=>{const q=v=>{v=String(v??'');if(/^[=+\-@]/.test(v))v="'"+v;return '"'+v.replace(/"/g,'""')+'"'};
+ const csv=[['Date','Type','Category','Amount','Note','Bill'],...rows().map(x=>[x.date,x.type=='in'?'Income':'Cost',x.cat,x.amt,x.note,x.bill])].map(r=>r.map(q).join(',')).join('\n');
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+csv],{type:'text/csv'}));a.download=`hisab-${$('year').value}.csv`;a.click()};
+render();if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
+</script></body></html>
