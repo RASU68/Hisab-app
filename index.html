@@ -21,15 +21,28 @@ header button,header select{border:0;padding:6px 12px}
 #fab button{border:0;color:#fff;padding:13px 24px;box-shadow:0 4px 14px #0004;white-space:nowrap}
 dialog{border:0;border-radius:16px;width:min(94vw,440px);padding:18px}dialog::backdrop{background:#1b234099}
 label{display:block;margin-bottom:10px}label input,label select{width:100%}
+.tabs{display:flex;gap:8px;margin-bottom:12px}.tabs button{flex:1}.tabs .on{background:var(--ink);color:#fff}
+[hidden]{display:none!important}.scroll{overflow-x:auto}table{border-collapse:collapse;font-size:13px;white-space:nowrap}
+td,th{padding:6px 8px;text-align:right;border-bottom:1px solid #e8e9ef}td:first-child,th:first-child{position:sticky;left:0;background:#fff;text-align:left;white-space:normal;min-width:130px}
+tr:last-child td{font-weight:700}.chart{display:flex;gap:4px;height:130px;align-items:flex-end}.chart div{flex:1;height:100%;display:flex;gap:1px;align-items:flex-end;position:relative;margin-bottom:18px}
+.chart i{flex:1}.chart span{position:absolute;bottom:-20px;width:100%;text-align:center;font-size:10px}
 </style></head><body>
 <header><div class="row" style="max-width:532px;margin:auto"><h1>Hisab</h1><select id="year" aria-label="Income year"></select><button id="login">Sign in</button></div>
 <div id="status" style="max-width:532px;margin:6px auto 0">Saved on this phone only. Sign in to back up.</div></header>
 <main>
+<nav class="tabs card"><button class="on" data-tab="home">Home</button><button data-tab="dash">Dashboard</button></nav>
+<div id="home">
 <section class="card"><small>Balance this income year</small><br><b class="big" id="bal"></b>
 <div class="row"><span class="in" id="tin"></span><span class="out" id="tout"></span></div></section>
 <section class="card"><h2>Cost by NBR category</h2><div id="cats"></div></section>
 <section class="card"><h2>Income by head</h2><div id="incs"></div></section>
 <section class="card"><div class="row"><h2>Entries</h2><button id="csv">Download for e-Return</button></div><div id="list"></div></section>
+</div>
+<div id="dash" hidden>
+<section class="card"><h2>Month by month</h2><small><b class="in">Green</b> is income, <b class="out">red</b> is cost</small><div class="chart" id="chart"></div></section>
+<section class="card"><h2>Cost by category and month</h2><div class="scroll" id="tout2"></div></section>
+<section class="card"><h2>Income by head and month</h2><div class="scroll" id="tin2"></div></section>
+</div>
 </main>
 <div id="fab"><button style="background:var(--in)" data-add="in">+ Income</button><button style="background:var(--red)" data-add="out">+ Cost</button></div>
 <dialog id="dlg"><form id="form"><h2 id="title"></h2>
@@ -55,14 +68,29 @@ const today=()=>new Date(Date.now()-new Date().getTimezoneOffset()*6e4).toISOStr
 const rows=()=>data.filter(x=>!x.del&&fy(x.date)==$('year').value).sort((a,b)=>b.date.localeCompare(a.date));
 function render(){
  const sel=$('year').value||fy(today());
- $('year').innerHTML=[...new Set([fy(today()),...data.filter(x=>!x.del).map(x=>fy(x.date))])].sort().reverse().map(y=>`<option>${y}</option>`).join('');
- $('year').value=sel;if(!$('year').value)$('year').selectedIndex=0;
+ const years=new Set([fy(today()),...data.filter(x=>!x.del).map(x=>fy(x.date))]);
+ for(let y=2000;y<=2125;y++)years.add(y+'-'+String(y+1).slice(2));
+ $('year').innerHTML=[...years].sort().map(y=>`<option>${y}</option>`).join('');
+ $('year').value=sel;
  const r=rows(),sum=a=>a.reduce((s,x)=>s+x.amt,0),i=sum(r.filter(x=>x.type=='in')),o=sum(r.filter(x=>x.type=='out'));
  $('bal').textContent=tk(i-o);$('tin').textContent='Income '+tk(i);$('tout').textContent='Cost '+tk(o);
  for(const [t,el,total] of [['out','cats',o],['in','incs',i]])
   $(el).innerHTML=CATS[t].map(c=>{const v=sum(r.filter(x=>x.type==t&&x.cat==c));return `<div class="row"><span>${c}</span><span>${tk(v)}</span></div><div class="bar" style="width:${total?v/total*100:0}%"></div>`}).join('');
  $('list').innerHTML=r.map(x=>`<div class="item" data-id="${x.id}"><span>${esc(x.cat)}<br><small>${x.date} ${esc(x.note)} ${x.bill?'📎':''}</small></span><b class="${x.type}">${tk(x.amt)}</b></div>`).join('')||'<p>No entries yet. Tap + Cost or + Income to add one.</p>';
+ dash(r);
 }
+function dash(r){
+ const M=['Jul','Aug','Sep','Oct','Nov','Dec','Jan','Feb','Mar','Apr','May','Jun'],add=a=>a.reduce((s,v)=>s+v,0);
+ const months=list=>M.map((_,i)=>add(list.filter(x=>(+x.date.slice(5,7)+5)%12==i).map(x=>x.amt)));
+ const I=months(r.filter(x=>x.type=='in')),O=months(r.filter(x=>x.type=='out')),max=Math.max(1,...I,...O);
+ $('chart').innerHTML=M.map((m,i)=>`<div><i style="height:${I[i]/max*100}%;background:var(--in)"></i><i style="height:${O[i]/max*100}%;background:var(--red)"></i><span>${m}</span></div>`).join('');
+ for(const [t,el] of [['out','tout2'],['in','tin2']]){
+  const line=(name,v)=>`<tr><td>${name}</td>${v.map(n=>`<td>${n?tk(n):'–'}</td>`).join('')}<td><b>${tk(add(v))}</b></td></tr>`;
+  $(el).innerHTML=`<table><tr><th>Category</th>${M.map(m=>`<th>${m}</th>`).join('')}<th>Total</th></tr>${CATS[t].map(c=>line(c,months(r.filter(x=>x.type==t&&x.cat==c)))).join('')}${line('Total',t=='in'?I:O)}</table>`}
+}
+document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{
+ for(const id of ['home','dash'])$(id).hidden=id!=b.dataset.tab;
+ document.querySelectorAll('[data-tab]').forEach(o=>o.classList.toggle('on',o==b))});
 function open_(t,x){type=t;editing=x;$('form').reset();
  $('title').textContent=(x?'Edit ':'Add ')+(t=='in'?'income':'cost');
  f.cat.innerHTML=CATS[t].map(c=>`<option>${esc(c)}</option>`).join('');
